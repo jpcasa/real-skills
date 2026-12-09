@@ -16,8 +16,8 @@
 //   jev-smoke
 //   eval           run Jev calibration over scripts/eval/fixtures (live API)
 
-import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, realpathSync, existsSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as S from './lib/state.mjs';
 import { validate } from './lib/validate.mjs';
@@ -378,6 +378,25 @@ function teamOf(run, teamId) {
 // worktrees go to the scratch root there; anywhere else they sit in the repo.
 const worktreeDir = (run, name) =>
   join(process.env.CAYENNE_SCRATCH || join(run.repo, '.claude'), 'worktrees', name);
+
+// A run started before that rule, or in another chat, has worktrees this chat may not write:
+// move them into its scratch root. A worktree git will not move stays where it is.
+function adoptWorktrees(run) {
+  const scratch = process.env.CAYENNE_SCRATCH;
+  if (!scratch) return;
+  for (const team of S.loadTeams(run.run_id)) {
+    let moved = false;
+    for (const ls of Object.values(team.leaf_state || {})) {
+      if (!ls.worktree || ls.worktree.startsWith(`${scratch}/`) || !existsSync(ls.worktree)) continue;
+      const to = worktreeDir(run, basename(ls.worktree));
+      if (!G.moveWorktree(run.repo, ls.worktree, to)) continue;
+      S.appendEvent(run.run_id, { type: 'worktree_moved', from: ls.worktree, to });
+      ls.worktree = to;
+      moved = true;
+    }
+    if (moved) S.saveTeam(run.run_id, team);
+  }
+}
 
 function startLeaf(run, team, leafId) {
   const item = itemById(run, leafId);
@@ -785,6 +804,7 @@ function changedPane(run) {
 
 async function cmdNext(a) {
   const run = S.loadRun(a.run);
+  adoptWorktrees(run);
   const status = statusActions(run);
   let actions;
   if (run.phase === 'done' && status.length) {
