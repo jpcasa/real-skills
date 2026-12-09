@@ -587,6 +587,27 @@ test('in a Cayenne chat the team worktree goes to the scratch root', () => {
   assert.ok(!existsSync(join(repo, '.claude/worktrees/ds-gh-71-scratch-tree')));
 });
 
+test('in a Cayenne chat a worktree made in the repo moves to the scratch root, edits kept', () => {
+  const scratch = join(tmp, 'scratch2');
+  const items = [{ id: 'S2', ref: '#72', title: 'Adopt tree', body: 'x', leaf: true, status_type: 'open' }];
+  const run = h(['init', '--repo', repo, '--base', 'main', '--tracker', 'github', '--dry-run'], JSON.stringify({ items })).run_id;
+  const r = h(['next', '--run', run]);
+  h(['record-tracker', '--run', run, '--key', 'tracker:in_progress'], JSON.stringify({ results: [] }));
+  h(['record', '--run', run, '--leaf', 'S2', '--role', 'investigator', '--agent', spawns(r)[0].name],
+    report('investigator', '#72', 1, 'pass', { plan: { premise_valid: true, summary: 'fix', files: ['s.ts'], acceptance_criteria: ['ok'] } }));
+  h(['next', '--run', run]);
+  h(['record-answer', '--run', run, '--kind', 'checkpoint'], JSON.stringify({ proceed: true }));
+  h(['next', '--run', run]);
+  const old = join(repo, '.claude/worktrees/ds-gh-72-adopt-tree');
+  writeFileSync(join(old, 'wip.ts'), 'x\n');
+  h(['reissue', '--run', run]);
+  const again = h(['next', '--run', run], '', { CAYENNE_SCRATCH: scratch });
+  const now = join(scratch, 'worktrees/ds-gh-72-adopt-tree');
+  assert.ok(existsSync(join(now, 'wip.ts')) && !existsSync(old));
+  const prompt = readFileSync(byRole(again, 'worker').prompt_file, 'utf8');
+  assert.ok(prompt.includes(now) && !prompt.includes(old));
+});
+
 test('team role invalid twice: replaceable until the loop decides, then refused', () => {
   const items = [{ id: 'T6', ref: '#61', title: 'Team replace', body: 'x', leaf: true, status_type: 'open' }];
   const run = h(['init', '--repo', repo, '--base', 'main', '--tracker', 'github', '--dry-run'], JSON.stringify({ items })).run_id;

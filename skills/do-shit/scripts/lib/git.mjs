@@ -2,7 +2,8 @@
 // Pushes, PRs and merges are the orchestrator's job, not this module's.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 export const git = (cwd, args) =>
   execFileSync('git', ['-C', cwd, ...args], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
@@ -47,6 +48,11 @@ export function addWorktree(repo, path, branch, from) {
   const exists = tryGit(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
   git(repo, exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', path, '-b', branch, from]);
   return { path, reused: false };
+}
+
+export function moveWorktree(repo, from, to) {
+  mkdirSync(dirname(to), { recursive: true });
+  return tryGit(repo, ['worktree', 'move', from, to]) !== null;
 }
 
 // Non-forced: a dirty worktree is reported, never discarded.
