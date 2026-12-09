@@ -31,7 +31,7 @@ sh(repo, 'git', ['commit', '-qm', 'init']);
 
 // Never this machine's real calibration file.
 const calDir = join(tmp, 'calibration');
-const env = { ...process.env, DO_SHIT_STATE_DIR: stateDir, DO_SHIT_JEV_STUB: jevStub, DO_SHIT_GH_STUB: ghStub, REAL_SKILLS_CALIBRATION_DIR: calDir, REAL_SKILLS_CALIBRATION: '' };
+const env = { ...process.env, DO_SHIT_STATE_DIR: stateDir, DO_SHIT_JEV_STUB: jevStub, DO_SHIT_GH_STUB: ghStub, REAL_SKILLS_CALIBRATION_DIR: calDir, REAL_SKILLS_CALIBRATION: '', CAYENNE_SCRATCH: '' };
 function h(args, stdin = '', extraEnv = {}) {
   const res = execFileSync('node', [HARNESS, ...args], { env: { ...env, ...extraEnv }, input: stdin, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
   const lines = res.trim().split('\n');
@@ -569,6 +569,22 @@ test('investigator invalid twice: leaf excluded, not planned; valid late report 
   const r = h(['next', '--run', run]);
   assert.equal(r.phase, 'checkpoint');
   assert.deepEqual(r.actions.find((a) => a.kind === 'checkpoint').payload.leaves.map((l) => l.id), ['I5']);
+});
+
+test('in a Cayenne chat the team worktree goes to the scratch root', () => {
+  const scratch = join(tmp, 'scratch');
+  const hs = (args, stdin) => h(args, stdin, { CAYENNE_SCRATCH: scratch });
+  const items = [{ id: 'S1', ref: '#71', title: 'Scratch tree', body: 'x', leaf: true, status_type: 'open' }];
+  const run = hs(['init', '--repo', repo, '--base', 'main', '--tracker', 'github', '--dry-run'], JSON.stringify({ items })).run_id;
+  const r = hs(['next', '--run', run]);
+  hs(['record-tracker', '--run', run, '--key', 'tracker:in_progress'], JSON.stringify({ results: [] }));
+  hs(['record', '--run', run, '--leaf', 'S1', '--role', 'investigator', '--agent', spawns(r)[0].name],
+    report('investigator', '#71', 1, 'pass', { plan: { premise_valid: true, summary: 'fix', files: ['s.ts'], acceptance_criteria: ['ok'] } }));
+  hs(['next', '--run', run]);
+  hs(['record-answer', '--run', run, '--kind', 'checkpoint'], JSON.stringify({ proceed: true }));
+  hs(['next', '--run', run]);
+  assert.ok(existsSync(join(scratch, 'worktrees/ds-gh-71-scratch-tree/README.md')));
+  assert.ok(!existsSync(join(repo, '.claude/worktrees/ds-gh-71-scratch-tree')));
 });
 
 test('team role invalid twice: replaceable until the loop decides, then refused', () => {

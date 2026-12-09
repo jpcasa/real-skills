@@ -224,7 +224,7 @@ Say `shadow`/`degraded` mode plainly.
   - Resolution (`subagent_type`) comes from the harness.
   - A repo's `.claude/agents/<role>.md` overrides the user-level one, which overrides the bundled plugin agent (`real-skills:<role>`), natively. A prefixed repo agent (e.g. `acme-researcher` for investigator) is used when present.
   - The report contract is in every prompt file, so overrides still return a valid JSON report.
-- **Worktrees** live under `<repo>/.claude/worktrees/ds-*`. The harness creates and removes them; don't touch them yourself except for the git commands above.
+- **Worktrees** live under `<repo>/.claude/worktrees/ds-*`, or under `$CAYENNE_SCRATCH/worktrees/ds-*` in a Cayenne chat, which may not write anywhere else outside its own worktree. The harness creates and removes them; don't touch them yourself except for the git commands above.
 - **Outward-facing text:**
   - Tracker comments and PR bodies are tight and professional: articles kept, no filler, no hedging. A user-level "outward-facing writing" rule in `~/.claude/CLAUDE.md` wins if present.
   - Security findings and irreversible actions are written in full prose.

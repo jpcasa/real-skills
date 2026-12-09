@@ -160,9 +160,10 @@ function main() {
     if (!named) return;
     // Resolved first: "<worktree>/../../src/a.ts" names a file outside the worktree.
     const file = resolve(String(input.cwd || '.'), String(named));
-    const inTeam = /\/\.claude\/worktrees\/ds-[^/]+\//.test(file);
+    // `.claude/worktrees` in the repo, or `<scratch>/worktrees` in a Cayenne chat.
+    const inTeam = /\/worktrees\/ds-[^/]+\//.test(file);
     const inDesignRun = role === 'designer' && DESIGN_WORKTREE.test(file);
-    if (!inTeam && !inDesignRun) deny(role, tool, 'edits are allowed only inside the team worktree (.claude/worktrees/ds-*)', file);
+    if (!inTeam && !inDesignRun) deny(role, tool, 'edits are allowed only inside the team worktree (worktrees/ds-*)', file);
     const top = toplevel(file);
     if (!top) return;
     const rel = relative(top, file);
