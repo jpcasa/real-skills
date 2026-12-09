@@ -374,12 +374,17 @@ function teamOf(run, teamId) {
   return S.loadTeam(run.run_id, teamId);
 }
 
+// A Cayenne repository chat may write only its own worktree and its scratch root, so team
+// worktrees go to the scratch root there; anywhere else they sit in the repo.
+const worktreeDir = (run, name) =>
+  join(process.env.CAYENNE_SCRATCH || join(run.repo, '.claude'), 'worktrees', name);
+
 function startLeaf(run, team, leafId) {
   const item = itemById(run, leafId);
   const stackParent = run.plan.stacks?.[leafId];
   const parentLs = stackParent ? findLeafState(run, stackParent) : null;
   const slug = `${refSlug(item.ref)}-${slugify(item.title, 32)}`;
-  const worktree = join(run.repo, '.claude/worktrees', `ds-${slug}`);
+  const worktree = worktreeDir(run, `ds-${slug}`);
   const branch = `${run.owner}/${slug}`;
   const from = parentLs ? parentLs.branch : G.baseRef(run.repo, run.base);
   G.addWorktree(run.repo, worktree, branch, from);
@@ -569,7 +574,7 @@ function startFixTeam(run, entry, g, facts) {
   const item = itemById(run, entry.leaf);
   const orig = findLeafState(run, entry.leaf);
   const branch = facts.headRefName || orig?.branch;
-  const worktree = join(run.repo, '.claude/worktrees', `ds-fix-${entry.pr}`);
+  const worktree = worktreeDir(run, `ds-fix-${entry.pr}`);
   G.addWorktree(run.repo, worktree, branch, branch);
   const roles = g.fix === 'conflict' || g.fix === 'rebase' ? ['integrator', 'tester'] : ['worker', 'tester'];
   const failures = [];

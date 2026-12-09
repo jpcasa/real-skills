@@ -31,6 +31,15 @@ test('unknown agent types are ignored', () => {
   assert.equal(run({ agent_type: 'cavecrew-builder', tool_name: 'Write', tool_input: { file_path: join(repo, 'x') } }), null);
 });
 
+test('a build role edits a team worktree in a Cayenne scratch root', () => {
+  const sw = join(tmp, 'scratch/s1/worktrees/ds-cu-2-y');
+  mkdirSync(join(sw, 'src'), { recursive: true });
+  execFileSync('git', ['init', '-q', '-b', 'b'], { cwd: sw });
+  const edit = (file) => run({ agent_type: 'worker', tool_name: 'Edit', tool_input: { file_path: file } });
+  assert.ok(!denied(edit(join(sw, 'src/a.ts'))));
+  assert.ok(denied(edit(join(tmp, 'scratch/s1/src/a.ts'))));
+});
+
 test('plugin mode guards only <plugin>:<role> agents', () => {
   const edit = { tool_name: 'Edit', tool_input: { file_path: join(wt, 'src/a.ts') } };
   assert.equal(run({ agent_type: 'tester', ...edit }, ['--plugin']), null);
