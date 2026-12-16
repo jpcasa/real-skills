@@ -2,7 +2,7 @@
 // Pushes, PRs and merges are the orchestrator's job, not this module's.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const git = (cwd, args) =>
@@ -16,8 +16,18 @@ const tryGit = (cwd, args) => {
   }
 };
 
-export const mainRoot = (cwd) =>
-  git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).replace(/\/\.git$/, '');
+// The main clone's root, or this worktree's own root when the main root is not
+// readable (a sandboxed chat may see only its worktree). Worktree commands run
+// from a linked worktree work the same.
+export function mainRoot(cwd) {
+  const root = git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).replace(/\/\.git$/, '');
+  try {
+    accessSync(root, constants.R_OK | constants.X_OK);
+    return root;
+  } catch {
+    return git(cwd, ['rev-parse', '--show-toplevel']);
+  }
+}
 
 export const headSha = (wt) => git(wt, ['rev-parse', 'HEAD']);
 

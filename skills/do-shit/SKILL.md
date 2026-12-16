@@ -35,12 +35,13 @@ Code shape: plans and code follow [references/code-style.md](references/code-sty
   - All refs must use one tracker.
   - `--dry-run`: the harness, agents, worktrees and scope checks all run for real. Push, PR creation, tracker writes and merges are **logged instead of executed**.
 - `/do-shit resume <run-id>`: see Resume.
-- `/do-shit status [<run-id>]`: runs `$H status --run <id>` and renders the report. With no id, list the runs in `~/.claude/state/do-shit/`.
+- `/do-shit status [<run-id>]`: runs `$H status --run <id>` and renders the report. With no id, list the runs in the state root: `$DO_SHIT_STATE_DIR`, else `~/.claude/state/do-shit/`.
 
 ## Phase 0 — Intake (you)
 
 1. **Repo.**
    - The run targets the git repo of the cwd: `git rev-parse --path-format=absolute --git-common-dir | sed 's#/\.git$##'`.
+   - A sandboxed chat (a Cayenne flow step) may not read the main clone. If a command is refused naming the clone root, rerun it with `--repo "$(git rev-parse --show-toplevel)"`: the run works from the chat's own worktree. Without `--repo`, `init` makes that fallback itself when the clone root is not readable.
    - Not in a repo: stop and say so.
    - A GitHub ref from another repo: stop and tell the user to run it there.
 2. **Conventions.** Read the repo's `CLAUDE.md`/`AGENTS.md` for the **verify command**. The user-level `~/.claude/CLAUDE.md` is the fallback, and `.claude/do-shit.json` `verify` overrides both.
@@ -51,9 +52,11 @@ Code shape: plans and code follow [references/code-style.md](references/code-sty
 5. **Init:**
    ```
    printf '%s' '<{"items":[…]}>' > <scratch>/items.json
-   $H init --repo <abs> --base <base> --tracker <github|clickup|linear> --verify "<cmd>" [--dry-run] < <scratch>/items.json
+   $H init --repo <abs> --base <base> --tracker <github|clickup|linear> --verify "<cmd>" [--dry-run] [--unattended] < <scratch>/items.json
    ```
-   Keep `run_id`, and say it once so the user can resume.
+   Keep `run_id`, and say it once so the user can resume. Keep `state_dir` too: it is where this run's files live (QA screenshots, adapter scratch), and the tracker references write `<state_dir>` for it.
+   - Pass `--unattended` in an unattended run (see Unattended under Rules). Add every intake choice you made without asking to the stdin JSON as `"decisions": [{"question", "choice", "reason"}]`; they appear in the final report.
+6. **If the harness call is refused** (the host's guard names a path, e.g. `Refused: …`): say the exact refused path, then retry once with `--repo "$(git rev-parse --show-toplevel)"` and, if the refused path is the state root, `DO_SHIT_STATE_DIR` set to a writable directory (`$CAYENNE_SCRATCH/do-shit-state` in a Cayenne chat). Keep that `DO_SHIT_STATE_DIR` on every later `$H` call of the run. Stop only if the retry is refused too, and then say exactly which path was refused. Never run the roles by hand instead.
 
 **Statuses.** The first `next` after `init` returns `tracker:in_progress` for every item, alongside the investigator spawns: items show In Progress while they're being planned. Items the run later drops get a `tracker:restore` back to their status at init.
 
@@ -119,7 +122,13 @@ Ask with **one** `AskUserQuestion` call: at most 4 questions, recommended option
 ```
 $H record-answer --run <id> --kind <kind> < answer.json
 ```
-The answer JSON must match the action's `answer_shape`.
+The answer JSON must match the action's `answer_shape`. Every `ask_user` carries `recommended`, the answer to use when nobody can answer: it never merges and never starts QA.
+
+**Nobody answered.** If `AskUserQuestion` returns an error or a timeout (e.g. `PERMISSION_TIMEOUT`), do not stop: record `recommended` with the reason, then call `next`:
+```
+$H record-answer --run <id> --kind <kind> --reason "AskUserQuestion timed out" < recommended.json
+```
+In an unattended run the harness answers its own questions with `recommended`, so no `ask_user` reaches you.
 
 | kind | What to show | Answer |
 |---|---|---|
@@ -234,7 +243,10 @@ Say `shadow`/`degraded` mode plainly.
   - Decided from a Jev answer, and only in `live` mode, with the question calibrated and no veto: `checkpoint` (proceed) and `reapproval` (approve). Vetoes are code: open questions, an excluded item, a security-sensitive area, a migration, planner warnings, an estimate over the cap, a fix that touched files outside the plan, a tester that did not pass.
   - **Never decided for the user:** `merge_approval` and `qa_approval`.
   - Every automatic decision is an `auto_gate` event and a row in the final report. A decision the harness would have made but was not allowed to is a `shadow_gate` event.
-- **Harness errors.** A non-zero exit or `{error}` means stop, show the error, and suggest `resume` once it's fixed. Never edit state files by hand.
+- **Unattended runs.** A run is unattended when `CAYENNE_FLOW_STEP` or `CAYENNE_AUTOMATION` is set, the user passed `--unattended`, or the prompt carries an automation preamble (e.g. it says the input is untrusted data bound from an automation's trigger). Then:
+  - Never call `AskUserQuestion`, in intake or later. Take the recommended option, record it (intake: `decisions` at init; later: the harness does it), and continue.
+  - `init` gets `--unattended`. The harness then answers every `ask_user` with its `recommended` answer and logs it as an `auto_gate` with the reason. No PR is merged and QA does not start: the final report lists the open PRs for a person.
+- **Harness errors.** A refused call: see Intake step 6. Any other non-zero exit or `{error}` means stop, show the error, and suggest `resume` once it's fixed. Never edit state files by hand.
 - **Jev** is called only by the harness: redacted metadata and summaries, never source code. Modes:
   - `shadow`: Jev is logged, and conservative code rules decide.
   - `live`: Jev decides within the code vetoes.
