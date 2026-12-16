@@ -165,7 +165,7 @@ clickup_create_task {
 | Local file under ~200 KB | `clickup_attach_task_file { task_id, file_name, file_data: "$(base64 -i file.png)" }` (no `data:` prefix) |
 | Public http(s) URL | `clickup_attach_task_file { task_id, file_url }` |
 
-- Source dir: `~/.claude/state/do-shit/<repo>--<run-id>/qa/<item>/*.png`.
+- Source dir: `<state_dir>/qa/<item>/*.png`, with `<state_dir>` from `init` or `status` output.
 - After uploading, post one evidence comment. If the upload result returns a file URL, embed it as `![step](url)`. Otherwise list the filenames and say they are attached.
 
 ## labels (tags)

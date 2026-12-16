@@ -545,6 +545,7 @@ Build roles run in the order listed. No role pushes, opens PRs, or writes to a t
 ### Safety
 
 - **Role guard.** `hooks/hooks.json` runs `guard-roles.mjs` on Bash, Edit and Write calls. It acts only on `real-skills:<role>` agents: read-only roles can't edit or run mutating commands, build roles edit only inside a `worktrees/ds-*` team worktree (in the repo's `.claude`, or the scratch root in a Cayenne chat) and their `allowed_paths`, and no role pushes or stashes. Your other agents are untouched.
+- **Unattended runs.** In an automation (`CAYENNE_FLOW_STEP` or `CAYENNE_AUTOMATION` set, or `--unattended`), nobody is asked anything: each question takes its recommended answer, which never merges and never starts QA, and the final report lists it with the reason. A question that errors or times out in a normal run is handled the same way.
 - **Report caps.** Role reports are JSON only, with length caps per field. An over-long report is sent back once and then accepted: length never fails a role. Security findings have no cap.
 - **Spawn cap.** The checkpoint shows the spawn estimate against the cap (default 60). The harness enforces it and finishes in-flight loops; a capped run is reported as partial.
 - **Tracker statuses** only move forward. Items the run drops are restored to the status they had at the start, unless someone moved them since.
@@ -616,7 +617,7 @@ To calibrate, `skills/do-shit/scripts/eval/run.mjs` needs fixtures from your own
 
 ### Run state and resume
 
-State lives in `~/.claude/state/do-shit/<run-id>/` (override with `DO_SHIT_STATE_DIR`): `run.json`, team state, `events.jsonl`, prompts and QA screenshots. Runs are resumable after a crash or a closed session: `resume` reconciles what already happened (agents still running, PRs opened, merges done) before it continues. Never edit the state files by hand.
+State lives in `~/.claude/state/do-shit/<run-id>/` (override with `DO_SHIT_STATE_DIR`; `init` and `status` print the run's `state_dir`): `run.json`, team state, `events.jsonl`, prompts and QA screenshots. Runs are resumable after a crash or a closed session: `resume` reconciles what already happened (agents still running, PRs opened, merges done) before it continues. Never edit the state files by hand.
 
 ---
 

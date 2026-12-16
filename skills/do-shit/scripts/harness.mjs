@@ -2,13 +2,13 @@
 // /do-shit harness. Owns run state and every loop decision; Jev supplies
 // judgments, code applies policy. Prints exactly ONE JSON object to stdout.
 //
-//   init           --repo <abs> --base <b> --tracker <t> [--verify <cmd>] [--dry-run] [--cap N] [--mode shadow|live]   (stdin: {items})
+//   init           [--repo <abs>] --base <b> --tracker <t> [--verify <cmd>] [--dry-run] [--cap N] [--mode shadow|live] [--unattended]   (stdin: {items, decisions?})
 //   next           --run <id>
 //   record         --run <id> --leaf <id> --role <r> --agent <name>      (stdin: agent final message)
 //   record-batch   --run <id>                                              (stdin: a `workflow` action's result {results:[{agent, leaf, report}]})
 //   record-pr      --run <id> --leaf <id> --number <n> --url <u> [--draft]
 //   record-tracker --run <id> --key <k>                                    (stdin: {results:[{item, op, ok, detail?}]})
-//   record-answer  --run <id> --kind architect_failed|checkpoint|merge_approval|qa_approval|… (stdin: answer JSON)
+//   record-answer  --run <id> --kind architect_failed|checkpoint|merge_approval|qa_approval|… [--reason <why nobody answered>] (stdin: answer JSON)
 //   record-merge   --run <id> --pr <n> --result merged|failed [--detail ..]
 //   record-push    --run <id> --leaf <id> --pr <n>                       (after a merge-fix force-with-lease push)
 //   status         --run <id>
@@ -102,8 +102,8 @@ const unpend = (run, key) => {
 
 // ---------------------------------------------------------------- init
 function cmdInit(a) {
-  const { items = [] } = JSON.parse(readStdin() || '{}');
-  const repo = a.repo;
+  const { items = [], decisions = [] } = JSON.parse(readStdin() || '{}');
+  const repo = a.repo || G.mainRoot(process.cwd());
   const config = loadConfig(repo);
   const run = S.newRun({
     repo,
@@ -132,10 +132,17 @@ function cmdInit(a) {
   run.phase = 'plan';
   run.flags = {};
   run.pending = {};
+  // Nobody answers questions in an automation: ask_user takes its recommended answer.
+  run.unattended = Boolean(a.unattended || process.env.CAYENNE_FLOW_STEP || process.env.CAYENNE_AUTOMATION);
+  // Choices made in intake without asking (unattended, or the question failed).
+  for (const d of decisions) A.recordAutoGate(run, { gate: `intake:${d.question}`, decision: d.choice, reason: d.reason });
   S.saveRun(run);
-  S.appendEvent(run.run_id, { type: 'init', items: run.items.length, dry_run: run.dry_run, mode: run.mode });
+  S.appendEvent(run.run_id, { type: 'init', items: run.items.length, dry_run: run.dry_run, mode: run.mode, unattended: run.unattended });
   out({
     run_id: run.run_id,
+    repo,
+    state_dir: S.runDir(run.run_id),
+    unattended: run.unattended,
     leaves: activeLeaves(run).map((i) => i.ref),
     umbrellas: run.items.filter((i) => !i.leaf).map((i) => i.ref),
     excluded: run.items.filter((i) => i.excluded).map((i) => ({ ref: i.ref, why: i.excluded })),
@@ -814,32 +821,54 @@ async function cmdNext(a) {
     out({ run_id: run.run_id, phase: run.phase, mode: run.mode, spawns_used: run.spawns_used, spawn_cap: run.spawn_cap, actions: status, ...pane });
     return;
   }
-  switch (run.phase) {
-    case 'plan':
-      actions = await planPhase(run);
-      break;
-    case 'checkpoint':
-      actions = [checkpointAction(run)];
-      break;
-    case 'build':
-      actions = await buildPhase(run);
-      break;
-    case 'merge_approval':
-    case 'merge':
-    case 'qa_approval':
-    case 'qa':
-      actions = await M.nextMergeQa(run, { jevAsk, teamOf, teamStep, startFixTeam, spawnQa });
-      break;
-    case 'done':
-      actions = [{ action: 'done', report: M.finalReport(run) }];
-      break;
-    default:
-      throw new Error(`unknown phase ${run.phase}`);
+  actions = await phaseActions(run);
+  // Unattended: answer each question with its recommended answer and move on.
+  for (let i = 0; run.unattended && i < 10; i++) {
+    const ask = actions.find((x) => x.action === 'ask_user');
+    if (!ask) break;
+    autoAnswer(run, ask.kind, recommended(ask), 'unattended run: nobody to ask');
+    actions = await phaseActions(run);
   }
+  for (const x of actions) if (x.action === 'ask_user') x.recommended = recommended(x);
   if (status.length) actions = [...status, ...actions.filter((x) => x.action !== 'wait')];
   const pane = changedPane(run);
   S.saveRun(run);
   out({ run_id: run.run_id, phase: run.phase, mode: run.mode, spawns_used: run.spawns_used, spawn_cap: run.spawn_cap, actions, ...pane });
+}
+
+async function phaseActions(run) {
+  switch (run.phase) {
+    case 'plan':
+      return planPhase(run);
+    case 'checkpoint':
+      return [checkpointAction(run)];
+    case 'build':
+      return buildPhase(run);
+    case 'merge_approval':
+    case 'merge':
+    case 'qa_approval':
+    case 'qa':
+      return M.nextMergeQa(run, { jevAsk, teamOf, teamStep, startFixTeam, spawnQa });
+    case 'done':
+      return [{ action: 'done', report: M.finalReport(run) }];
+    default:
+      throw new Error(`unknown phase ${run.phase}`);
+  }
+}
+
+// The answer a question takes when nobody can answer it: an unattended run, or
+// an AskUserQuestion that errored or timed out. Never merges, never starts QA.
+// architect_failed: an extra retry could loop, so build without the contract.
+function recommended(ask) {
+  return {
+    architect_failed: { choice: 'proceed' },
+    checkpoint: { proceed: true },
+    merge_approval: { merge: 'none' },
+    reapproval: { pr: ask.payload?.pr, approve: false },
+    ci_pending: { continue: false },
+    qa_approval: { qa: false },
+    offers: { fix_bugs: false, e2e: false },
+  }[ask.kind] ?? null;
 }
 
 // ---------------------------------------------------------------- record
@@ -1133,8 +1162,22 @@ function cmdRecordTracker(a) {
 function cmdRecordAnswer(a) {
   const run = S.loadRun(a.run);
   const ans = JSON.parse(readStdin() || '{}');
-  S.appendEvent(run.run_id, { type: 'answer', kind: a.kind, answer: ans });
-  if (a.kind === 'architect_failed') {
+  if (a.reason) autoAnswer(run, a.kind, ans, String(a.reason));
+  else applyAnswer(run, a.kind, ans);
+  S.saveRun(run);
+  out({ ok: true, phase: run.phase });
+}
+
+// An answer no person gave: shown in the final report's auto_gates, never a calibration label.
+function autoAnswer(run, kind, ans, reason) {
+  if (run.pending_cases) delete run.pending_cases[kind === 'reapproval' ? `reapproval:${ans.pr}` : kind];
+  A.recordAutoGate(run, { gate: kind, decision: JSON.stringify(ans), reason });
+  applyAnswer(run, kind, ans);
+}
+
+function applyAnswer(run, kind, ans) {
+  S.appendEvent(run.run_id, { type: 'answer', kind: kind, answer: ans });
+  if (kind === 'architect_failed') {
     if (!run.architect_failed) throw new Error('no failed architect to answer for');
     if (ans.choice === 'cancel') {
       run.phase = 'done';
@@ -1145,7 +1188,7 @@ function cmdRecordAnswer(a) {
       run.architect_failed.resolution = 'retry';
     } else if (ans.choice === 'proceed') run.architect_failed.resolution = 'proceed';
     else throw new Error(`architect_failed answer needs choice retry|proceed|cancel, got ${JSON.stringify(ans.choice)}`);
-  } else if (a.kind === 'checkpoint') {
+  } else if (kind === 'checkpoint') {
     run.flags.checkpoint_asked = true;
     // The plan needed a person exactly when the person changed something.
     const changed = ans.proceed === false || Boolean((ans.exclude || []).length || (ans.replan || []).length || Object.keys(ans.notes || {}).length);
@@ -1189,10 +1232,8 @@ function cmdRecordAnswer(a) {
       } else run.phase = 'build';
     }
   } else {
-    M.onAnswer(run, a.kind, ans);
+    M.onAnswer(run, kind, ans);
   }
-  S.saveRun(run);
-  out({ ok: true, phase: run.phase });
 }
 
 function cmdRecordMerge(a) {
@@ -1204,7 +1245,7 @@ function cmdRecordMerge(a) {
 
 function cmdStatus(a) {
   const run = S.loadRun(a.run);
-  out({ run_id: run.run_id, phase: run.phase, mode: run.mode, pending: Object.keys(run.pending || {}), report: M.finalReport(run) });
+  out({ run_id: run.run_id, phase: run.phase, mode: run.mode, state_dir: S.runDir(run.run_id), unattended: Boolean(run.unattended), pending: Object.keys(run.pending || {}), report: M.finalReport(run) });
 }
 
 function cmdReissue(a) {

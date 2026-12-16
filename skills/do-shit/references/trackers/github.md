@@ -11,7 +11,7 @@
 Extract the three code files below into the run's adapter dir. The extraction is mechanical, so don't retype them:
 
 ```bash
-AD="$HOME/.claude/state/do-shit/<repo>--<run-id>/adapters/github"; mkdir -p "$AD"
+AD="${DO_SHIT_STATE_DIR:-$HOME/.claude/state/do-shit}/adapters/github"; mkdir -p "$AD"   # runs before init: no run dir yet
 awk -v d="$AD" '/^```[a-z]+ file=/{split($2,a,"="); f=d"/"a[2]; next} /^```/{f=""} f{print > f}' \
   "$HOME/.claude/skills/do-shit/references/trackers/github.md"
 ls "$AD"   # fetch.graphql  normalize.jq  tree.sh
@@ -268,7 +268,7 @@ else
   # older git: git -C "$MAIN" worktree add --detach "$EV" && git -C "$EV" checkout --orphan qa-evidence && git -C "$EV" rm -rf --quiet .
 fi
 mkdir -p "$EV/<run-id>/<item>"
-cp ~/.claude/state/do-shit/<repo>--<run-id>/qa/<item>/*.png "$EV/<run-id>/<item>/"
+cp "<state_dir>"/qa/<item>/*.png   # <state_dir>: from init or status "$EV/<run-id>/<item>/"
 git -C "$EV" add "<run-id>/<item>"
 git -C "$EV" commit -m "qa evidence <run-id> <item>"
 git -C "$EV" push -u origin qa-evidence                           # orchestrator only

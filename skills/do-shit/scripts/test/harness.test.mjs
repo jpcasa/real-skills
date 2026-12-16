@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, readdirSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -995,4 +995,48 @@ test('factory: leaves sharing a file build in parallel teams, capped by max_conc
     r = h(['next', '--run', run]);
     assert.deepEqual(spawns(r).map((s) => `${s.role}:${s.leaf}`).sort(), ['auditor:F31', 'tester:F31']);
   });
+});
+
+test('sandboxed unattended chat: main clone unreadable, repo falls back to the worktree, no question asked', () => {
+  const wt = join(tmp, 'chat-wt');
+  sh(repo, 'git', ['worktree', 'add', '-q', wt, '-b', 'chat-wt']);
+  const items = [{ id: 'U1', ref: '#81', title: 'Unattended', body: 'x', leaf: true, status_type: 'open' }];
+  chmodSync(repo, 0o311); // listable by nobody, still traversable: git works, the root is not readable
+  try {
+    const init = JSON.parse(execFileSync('node', [HARNESS, 'init', '--base', 'main', '--tracker', 'github', '--dry-run', '--unattended'],
+      { cwd: wt, env, input: JSON.stringify({ items, decisions: [{ question: 'base', choice: 'main', reason: 'unattended: remote default' }] }) }).toString());
+    assert.equal(init.repo, realpathSync(wt));
+    assert.equal(init.unattended, true);
+    assert.equal(init.state_dir, join(stateDir, init.run_id));
+    const run = init.run_id;
+    const r = h(['next', '--run', run]);
+    h(['record-tracker', '--run', run, '--key', 'tracker:in_progress'], JSON.stringify({ results: [] }));
+    h(['record', '--run', run, '--leaf', 'U1', '--role', 'investigator', '--agent', spawns(r)[0].name],
+      report('investigator', '#81', 1, 'pass', { plan: { premise_valid: true, summary: 'fix', files: ['u.ts'], acceptance_criteria: ['ok'] } }));
+    const b = h(['next', '--run', run]);
+    assert.ok(!b.actions.some((x) => x.action === 'ask_user'), 'no question in an unattended run');
+    assert.equal(b.phase, 'build');
+    assert.ok(byRole(b, 'worker'));
+    assert.ok(readdirSync(join(wt, '.claude/worktrees')).some((d) => d.startsWith('ds-gh-81')), 'team worktree made from the linked worktree');
+    const gates = h(['status', '--run', run]).report.auto_gates;
+    assert.ok(gates.some((g) => g.gate === 'intake:base' && g.decision === 'main'));
+    assert.ok(gates.some((g) => g.gate === 'checkpoint' && /unattended/.test(g.reason)));
+  } finally {
+    chmodSync(repo, 0o755);
+  }
+});
+
+test('a question nobody answered takes the recommended answer and is recorded', () => {
+  const items = [{ id: 'T1', ref: '#82', title: 'Timed out', body: 'x', leaf: true, status_type: 'open' }];
+  const run = h(['init', '--repo', repo, '--base', 'main', '--tracker', 'github', '--dry-run'], JSON.stringify({ items })).run_id;
+  const r = h(['next', '--run', run]);
+  h(['record-tracker', '--run', run, '--key', 'tracker:in_progress'], JSON.stringify({ results: [] }));
+  h(['record', '--run', run, '--leaf', 'T1', '--role', 'investigator', '--agent', spawns(r)[0].name],
+    report('investigator', '#82', 1, 'pass', { plan: { premise_valid: true, summary: 'fix', files: ['t.ts'], acceptance_criteria: ['ok'] } }));
+  const cp = h(['next', '--run', run]).actions.find((x) => x.kind === 'checkpoint');
+  assert.deepEqual(cp.recommended, { proceed: true });
+  const ans = h(['record-answer', '--run', run, '--kind', 'checkpoint', '--reason', 'AskUserQuestion timed out'], JSON.stringify(cp.recommended));
+  assert.equal(ans.phase, 'build');
+  const gates = h(['status', '--run', run]).report.auto_gates;
+  assert.ok(gates.some((g) => g.gate === 'checkpoint' && g.reason === 'AskUserQuestion timed out'));
 });
